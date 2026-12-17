@@ -141,7 +141,7 @@ with col1:
 
     else:
 
-        st.info("Please upload a Tomato or Potato leaf image.")
+        st.info("Please upload a leaf image.")
 
 
 # --------------------------------------------------
