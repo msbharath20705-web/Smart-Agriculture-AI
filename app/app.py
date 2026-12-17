@@ -107,7 +107,7 @@ st.markdown(
 )
 
 st.write(
-    "Upload a plant leaf image to identify potential diseases"
+    "Upload a plant leaf image to identify potential diseases "
     "using our AI model."
 )
 
