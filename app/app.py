@@ -107,8 +107,8 @@ st.markdown(
 )
 
 st.write(
-    "Upload a Tomato or Potato leaf image to identify "
-    "possible diseases using our trained AI model."
+    "Upload a plant leaf image to identify potential diseases"
+    "using our AI model."
 )
 
 st.divider()
