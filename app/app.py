@@ -2,26 +2,34 @@ import streamlit as st
 import tensorflow as tf
 import numpy as np
 import json
+
 from pathlib import Path
 from PIL import Image
+from datetime import datetime
 
-# --------------------------------------------------
-# PROJECT PATHS
-# --------------------------------------------------
-
-BASE_DIR = Path(__file__).resolve().parent.parent
-
-MODEL_PATH = BASE_DIR / "models" / "best_leaf_model.keras"
-CLASS_NAMES_PATH = BASE_DIR / "models" / "class_names.json"
-
-# Import disease information
-# This import works when running: streamlit run app/app.py
+from supabase import create_client, Client
 from disease_info import get_disease_info
 
 
-# --------------------------------------------------
-# PAGE CONFIGURATION
-# --------------------------------------------------
+# ==================================================
+# 1. PROJECT PATHS AND SETTINGS
+# ==================================================
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+DISEASE_MODEL_PATH = BASE_DIR / "models" / "best_leaf_model.keras"
+VALIDATOR_MODEL_PATH = BASE_DIR / "models" / "best_leaf_validator.keras"
+CLASS_NAMES_PATH = BASE_DIR / "models" / "class_names.json"
+
+DISEASE_IMAGE_SIZE = (128, 128)
+VALIDATOR_IMAGE_SIZE = (160, 160)
+
+NON_LEAF_THRESHOLD = 0.5
+
+
+# ==================================================
+# 2. PAGE CONFIGURATION
+# ==================================================
 
 st.set_page_config(
     page_title="Smart Agriculture AI",
@@ -30,9 +38,9 @@ st.set_page_config(
 )
 
 
-# --------------------------------------------------
-# CUSTOM DARK THEME
-# --------------------------------------------------
+# ==================================================
+# 3. CUSTOM THEME
+# ==================================================
 
 st.markdown("""
 <style>
@@ -56,45 +64,226 @@ h1, h2, h3, h4 {
     font-size: 17px;
 }
 
-.result-box {
-    background-color: #1c2b32;
-    padding: 20px;
-    border-radius: 12px;
-    border: 1px solid #34534b;
-}
-
 </style>
 """, unsafe_allow_html=True)
 
 
-# --------------------------------------------------
-# LOAD TRAINED MODEL
-# --------------------------------------------------
+# ==================================================
+# 4. SUPABASE CONNECTION
+# ==================================================
 
 @st.cache_resource
-def load_model():
+def get_supabase_client():
 
-    if not MODEL_PATH.exists():
-        raise FileNotFoundError(
-            f"Model not found: {MODEL_PATH}"
+    try:
+        url = st.secrets["SUPABASE_URL"]
+        key = st.secrets["SUPABASE_ANON_KEY"]
+
+        client = create_client(url, key)
+
+        return client
+
+    except Exception as error:
+
+        st.error(
+            "Supabase connection is not configured. "
+            "Please check the Streamlit Secrets settings."
         )
 
-    if not CLASS_NAMES_PATH.exists():
-        raise FileNotFoundError(
-            f"Class names file not found: {CLASS_NAMES_PATH}"
+        st.caption(str(error))
+
+        return None
+
+
+# ==================================================
+# 5. LOAD AI MODELS
+# ==================================================
+
+@st.cache_resource
+def load_models():
+
+    required_files = [
+        DISEASE_MODEL_PATH,
+        VALIDATOR_MODEL_PATH,
+        CLASS_NAMES_PATH
+    ]
+
+    for file_path in required_files:
+
+        if not file_path.exists():
+            raise FileNotFoundError(
+                f"Required file not found: {file_path}"
+            )
+
+    disease_model = tf.keras.models.load_model(
+        str(DISEASE_MODEL_PATH)
+    )
+
+    validator_model = tf.keras.models.load_model(
+        str(VALIDATOR_MODEL_PATH)
+    )
+
+    with open(CLASS_NAMES_PATH, "r") as file:
+        class_names = json.load(file)
+
+    if isinstance(class_names, dict):
+
+        class_names = [
+            name for name, index in sorted(
+                class_names.items(),
+                key=lambda item: int(item[1])
+            )
+        ]
+
+    if len(class_names) != disease_model.output_shape[-1]:
+        raise ValueError(
+            "Class names do not match the disease model output."
         )
 
-    model = tf.keras.models.load_model(str(MODEL_PATH))
+    if validator_model.output_shape[-1] != 1:
+        raise ValueError(
+            "Leaf validator must have one sigmoid output."
+        )
 
-    with open(CLASS_NAMES_PATH, "r") as f:
-        class_names = json.load(f)
-
-    return model, class_names
+    return disease_model, validator_model, class_names
 
 
-# --------------------------------------------------
-# APPLICATION HEADER
-# --------------------------------------------------
+# ==================================================
+# 6. LEAF VALIDATION
+# ==================================================
+
+def validate_leaf(image, validator_model):
+
+    validator_image = image.resize(
+        VALIDATOR_IMAGE_SIZE
+    )
+
+    # Validator has an internal Rescaling layer.
+    # Therefore, keep pixel values in the 0-255 range.
+
+    image_array = np.array(
+        validator_image,
+        dtype=np.float32
+    )
+
+    image_array = np.expand_dims(
+        image_array,
+        axis=0
+    )
+
+    prediction = validator_model.predict(
+        image_array,
+        verbose=0
+    )
+
+    non_leaf_probability = float(
+        np.asarray(prediction).flatten()[0]
+    )
+
+    is_leaf = (
+        non_leaf_probability < NON_LEAF_THRESHOLD
+    )
+
+    return is_leaf, non_leaf_probability
+
+
+# ==================================================
+# 7. DISEASE PREDICTION
+# ==================================================
+
+def predict_disease(image, disease_model, class_names):
+
+    disease_image = image.resize(
+        DISEASE_IMAGE_SIZE
+    )
+
+    image_array = np.array(
+        disease_image,
+        dtype=np.float32
+    ) / 255.0
+
+    image_array = np.expand_dims(
+        image_array,
+        axis=0
+    )
+
+    predictions = disease_model.predict(
+        image_array,
+        verbose=0
+    )[0]
+
+    top_indices = np.argsort(
+        predictions
+    )[::-1][:3]
+
+    predicted_index = int(top_indices[0])
+
+    predicted_class = class_names[predicted_index]
+
+    confidence = float(
+        predictions[predicted_index]
+    ) * 100
+
+    return (
+        predicted_class,
+        confidence,
+        predictions,
+        top_indices
+    )
+
+
+# ==================================================
+# 8. SUPABASE DETECTION RECORDS
+# ==================================================
+
+def get_detection_records(supabase):
+
+    try:
+
+        response = (
+            supabase
+            .table("disease_detections")
+            .select(
+                "id,crop,disease_name,confidence,"
+                "image_filename,source,detected_at"
+            )
+            .order(
+                "detected_at",
+                desc=True
+            )
+            .limit(100)
+            .execute()
+        )
+
+        records = response.data or []
+
+        return records, None
+
+    except Exception as error:
+
+        return [], str(error)
+
+
+def get_total_detections(supabase):
+
+    try:
+
+        response = (
+            supabase
+            .table("disease_detections")
+            .select("id", count="exact")
+            .execute()
+        )
+
+        return response.count or 0
+
+    except Exception:
+        return None
+
+
+# ==================================================
+# 9. HEADER
+# ==================================================
 
 st.markdown(
     '<div class="main-title">🌱 Smart Agriculture AI</div>',
@@ -102,287 +291,409 @@ st.markdown(
 )
 
 st.markdown(
-    '<div class="subtitle">AI-Based Plant Leaf Disease Detection</div>',
+    '<div class="subtitle">'
+    'AI-Powered Plant Health and Disease Detection'
+    '</div>',
     unsafe_allow_html=True
 )
 
 st.write(
-    "Upload a plant leaf image to identify potential diseases "
-    "using our AI model."
+    "Monitor plant health using AI-powered disease detection "
+    "and ESP32-CAM cloud monitoring."
 )
 
 st.divider()
 
 
-# --------------------------------------------------
-# IMAGE UPLOAD
-# --------------------------------------------------
+# ==================================================
+# 10. NAVIGATION
+# ==================================================
 
-col1, col2 = st.columns([1, 1], gap="large")
+page = st.radio(
+    "Choose a section",
+    [
+        "Online Dashboard",
+        "Manual AI Detection"
+    ],
+    horizontal=True
+)
 
-with col1:
+st.divider()
 
-    st.subheader("📷 Upload Leaf Image")
 
-    uploaded_file = st.file_uploader(
-        "Choose a leaf image",
-        type=["jpg", "jpeg", "png"]
+# ==================================================
+# 11. ONLINE DASHBOARD
+# ==================================================
+
+if page == "Online Dashboard":
+
+    st.header("📊 Smart Agriculture AI — Online Dashboard")
+
+    st.write(
+        "Live detection records received from your "
+        "ESP32-CAM cloud inference system."
     )
 
-    if uploaded_file is not None:
+    supabase = get_supabase_client()
 
-        image = Image.open(uploaded_file).convert("RGB")
+    if supabase is None:
 
-        st.image(
-            image,
-            caption="Uploaded Leaf Image",
-            width=450
+        st.warning(
+            "Configure Supabase credentials in Streamlit Secrets "
+            "to activate the online dashboard."
         )
 
     else:
 
-        st.info("Please upload a leaf image.")
+        if st.button("🔄 Refresh Dashboard"):
+
+            st.cache_resource.clear()
+            st.rerun()
+
+        records, error = get_detection_records(supabase)
+
+        total = get_total_detections(supabase)
+
+        if error:
+
+            st.error(
+                f"Unable to retrieve detection records: {error}"
+            )
+
+        else:
+
+            if total is None:
+                st.metric("Total detections", "Unavailable")
+            else:
+                st.metric("Total detections", total)
+
+            if records:
+
+                latest = records[0]
+
+                col1, col2, col3 = st.columns(3)
+
+                with col1:
+                    st.metric(
+                        "Latest crop",
+                        latest.get("crop") or "Unknown"
+                    )
+
+                with col2:
+                    st.metric(
+                        "Latest disease",
+                        latest.get("disease_name") or "Unknown"
+                    )
+
+                with col3:
+
+                    confidence = latest.get("confidence")
+
+                    if confidence is not None:
+                        st.metric(
+                            "Latest confidence",
+                            f"{float(confidence):.2f}%"
+                        )
+                    else:
+                        st.metric(
+                            "Latest confidence",
+                            "Unavailable"
+                        )
+
+                st.divider()
+
+                st.subheader("🧪 Latest Disease Detections")
+
+                display_records = []
+
+                for record in records:
+
+                    display_records.append({
+                        "Crop": record.get("crop"),
+                        "Disease": record.get("disease_name"),
+                        "Confidence (%)": record.get("confidence"),
+                        "Source": record.get("source"),
+                        "Image": record.get("image_filename"),
+                        "Detected at": record.get("detected_at")
+                    })
+
+                st.dataframe(
+                    display_records,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                st.caption(
+                    "Showing the latest 100 detection records."
+                )
+
+            else:
+
+                st.info(
+                    "No detection records have been received yet."
+                )
+
+    st.divider()
+
+    st.subheader("About Cloud Monitoring")
+
+    st.write(
+        "The ESP32-CAM uploads images to Supabase Storage. "
+        "The GitHub Actions cloud inference workflow processes "
+        "those images and stores disease detection results "
+        "in the Supabase disease_detections table."
+    )
 
 
-# --------------------------------------------------
-# DISEASE PREDICTION
-# --------------------------------------------------
+# ==================================================
+# 12. MANUAL AI DETECTION
+# ==================================================
 
-with col2:
+elif page == "Manual AI Detection":
 
-    st.subheader("🔍 AI Detection")
+    st.header("📷 Manual Plant Leaf Detection")
 
-    if uploaded_file is not None:
+    col1, col2 = st.columns(
+        [1, 1],
+        gap="large"
+    )
 
-        if st.button(
-            "Detect Disease",
-            type="primary",
-            use_container_width=True
-        ):
+    with col1:
+
+        st.subheader("Upload Plant Image")
+
+        uploaded_file = st.file_uploader(
+            "Choose a plant leaf image",
+            type=["jpg", "jpeg", "png"]
+        )
+
+        image = None
+
+        if uploaded_file is not None:
 
             try:
 
-                with st.spinner("AI is analyzing the leaf image..."):
+                image = Image.open(
+                    uploaded_file
+                ).convert("RGB")
 
-                    # Load model and class names
-                    model, class_names = load_model()
+                st.image(
+                    image,
+                    caption="Uploaded Plant Image",
+                    width=450
+                )
 
-                    # Resize image
-                    image_array = np.array(image)
+            except Exception:
 
-                    image_array = np.array(
-                        Image.fromarray(image_array).resize(
-                            (128, 128)
+                st.error(
+                    "Unable to read this image. "
+                    "Please upload a valid image."
+                )
+
+    with col2:
+
+        st.subheader("🔍 AI Detection")
+
+        if image is not None:
+
+            if st.button(
+                "Detect Plant Condition",
+                type="primary",
+                use_container_width=True
+            ):
+
+                try:
+
+                    with st.spinner("Loading AI models..."):
+
+                        (
+                            disease_model,
+                            validator_model,
+                            class_names
+                        ) = load_models()
+
+                    with st.spinner("Validating leaf image..."):
+
+                        (
+                            is_leaf,
+                            non_leaf_probability
+                        ) = validate_leaf(
+                            image,
+                            validator_model
                         )
-                    )
-
-                    # Normalize image
-                    image_array = image_array.astype("float32") / 255.0
-
-                    # Add batch dimension
-                    image_array = np.expand_dims(
-                        image_array,
-                        axis=0
-                    )
-
-                    # Model prediction
-                    predictions = model.predict(
-                        image_array,
-                        verbose=0
-                    )[0]
-
-                    # Find top 3 predictions
-                    top_indices = np.argsort(predictions)[::-1][:3]
-
-                    predicted_index = int(top_indices[0])
-
-                    predicted_class = class_names[predicted_index]
-
-                    confidence = float(
-                        predictions[predicted_index]
-                    ) * 100
-
-                    # ----------------------------------
-                    # AI DETECTION RESULT
-                    # ----------------------------------
 
                     st.divider()
 
-                    st.subheader("AI Detection Result")
+                    st.subheader("Leaf Validation")
 
-                    if "healthy" in predicted_class.lower():
+                    st.metric(
+                        "Non-Leaf Probability",
+                        f"{non_leaf_probability * 100:.2f}%"
+                    )
 
-                        st.success(
-                            f"Prediction: {predicted_class}"
+                    if not is_leaf:
+
+                        st.error(
+                            "Image rejected: The AI validator "
+                            "classified this image as a non-leaf."
+                        )
+
+                        st.info(
+                            "Please upload a clear plant leaf image."
                         )
 
                     else:
 
-                        st.warning(
-                            f"Prediction: {predicted_class}"
+                        st.success(
+                            "Leaf image validation successful!"
                         )
 
-                    st.metric(
-                        "Model Confidence",
-                        f"{confidence:.2f}%"
-                    )
+                        with st.spinner(
+                            "Analysing plant leaf..."
+                        ):
 
-                    # ----------------------------------
-                    # TOP 3 PREDICTIONS
-                    # ----------------------------------
+                            (
+                                predicted_class,
+                                confidence,
+                                predictions,
+                                top_indices
+                            ) = predict_disease(
+                                image,
+                                disease_model,
+                                class_names
+                            )
 
-                    st.subheader("Top 3 Predictions")
+                        st.divider()
 
-                    for rank, index in enumerate(
-                        top_indices,
-                        start=1
-                    ):
-
-                        score = float(predictions[index]) * 100
-
-                        st.write(
-                            f"{rank}. {class_names[index]}: "
-                            f"{score:.2f}%"
-                        )
-
-                        st.progress(float(predictions[index]))
-
-                    # ----------------------------------
-                    # LOW CONFIDENCE WARNING
-                    # ----------------------------------
-
-                    if confidence < 50:
-
-                        st.warning(
-                            "Low-confidence result. "
-                            "Please upload a clearer leaf image."
-                        )
-
-                    # ----------------------------------
-                    # DISEASE INFORMATION
-                    # ----------------------------------
-
-                    st.divider()
-
-                    st.subheader("Disease Information")
-
-                    disease_info = get_disease_info(
-                        predicted_class
-                    )
-
-                    if disease_info:
-
-                        st.markdown(
-                            f"### {disease_info['title']}"
-                        )
-
-                        st.write(
-                            f"**Status:** {disease_info['status']}"
-                        )
-
-                        st.write(
-                            disease_info["description"]
-                        )
-
-                        # ----------------------------------
-                        # HEALTHY PLANT DISPLAY
-                        # ----------------------------------
+                        st.subheader("AI Detection Result")
 
                         if "healthy" in predicted_class.lower():
 
-                            st.markdown("### 🌿 Plant Condition")
-
-                            for item in disease_info.get(
-                                "symptoms", []
-                            ):
-
-                                st.write(f"• {item}")
-
-                            st.markdown("### 🌱 Recommendations")
-
-                            for item in disease_info.get(
-                                "prevention", []
-                            ):
-
-                                st.write(f"• {item}")
-
-                            for item in disease_info.get(
-                                "management", []
-                            ):
-
-                                st.write(f"• {item}")
-
-                        # ----------------------------------
-                        # DISEASED PLANT DISPLAY
-                        # ----------------------------------
+                            st.success(
+                                f"Prediction: {predicted_class}"
+                            )
 
                         else:
 
-                            st.markdown("### Symptoms")
+                            st.warning(
+                                f"Prediction: {predicted_class}"
+                            )
 
-                            for item in disease_info.get(
-                                "symptoms", []
-                            ):
-
-                                st.write(f"• {item}")
-
-                            st.markdown("### Causes")
-
-                            for item in disease_info.get(
-                                "causes", []
-                            ):
-
-                                st.write(f"• {item}")
-
-                            st.markdown("### Prevention")
-
-                            for item in disease_info.get(
-                                "prevention", []
-                            ):
-
-                                st.write(f"• {item}")
-
-                            st.markdown("### Management")
-
-                            for item in disease_info.get(
-                                "management", []
-                            ):
-
-                                st.write(f"• {item}")
-
-                    else:
-
-                        st.info(
-                            "Disease information is not available."
+                        st.metric(
+                            "Disease Model Confidence",
+                            f"{confidence:.2f}%"
                         )
 
-                    # ----------------------------------
-                    # DISCLAIMER
-                    # ----------------------------------
+                        st.subheader("Top 3 Predictions")
 
-                    st.divider()
+                        for rank, index in enumerate(
+                            top_indices,
+                            start=1
+                        ):
 
-                    st.info(
-                        "Note: This AI prediction is intended "
-                        "for educational and preliminary screening "
-                        "purposes. Confirm suspected diseases with "
-                        "an agricultural expert."
+                            score = float(
+                                predictions[index]
+                            ) * 100
+
+                            st.write(
+                                f"{rank}. {class_names[index]}: "
+                                f"{score:.2f}%"
+                            )
+
+                            st.progress(
+                                float(predictions[index])
+                            )
+
+                        if confidence < 50:
+
+                            st.warning(
+                                "Low-confidence result. "
+                                "Please verify the result independently."
+                            )
+
+                        st.divider()
+
+                        st.subheader(
+                            "Plant Health Information"
+                        )
+
+                        disease_info = get_disease_info(
+                            predicted_class
+                        )
+
+                        if disease_info:
+
+                            st.markdown(
+                                f"### {disease_info['title']}"
+                            )
+
+                            st.write(
+                                f"**Status:** {disease_info['status']}"
+                            )
+
+                            st.write(
+                                disease_info["description"]
+                            )
+
+                            for section in [
+                                "symptoms",
+                                "causes",
+                                "prevention",
+                                "management"
+                            ]:
+
+                                items = disease_info.get(
+                                    section,
+                                    []
+                                )
+
+                                if items:
+
+                                    st.markdown(
+                                        f"### {section.title()}"
+                                    )
+
+                                    for item in items:
+                                        st.write(f"• {item}")
+
+                        else:
+
+                            st.info(
+                                "Detailed information is not "
+                                "available for this prediction."
+                            )
+
+                        st.divider()
+
+                        st.info(
+                            "This AI system provides preliminary "
+                            "plant health screening. Predictions "
+                            "may be incorrect, particularly for "
+                            "crops and diseases not represented "
+                            "in the training dataset. Consult an "
+                            "agricultural expert before treatment."
+                        )
+
+                except Exception as error:
+
+                    st.error(
+                        f"Prediction error: {error}"
                     )
 
-            except Exception as e:
+        else:
 
-                st.error(
-                    f"Prediction error: {e}"
-                )
+            st.info(
+                "Upload a clear plant leaf image to begin detection."
+            )
 
 
-# --------------------------------------------------
-# FOOTER
-# --------------------------------------------------
+# ==================================================
+# 13. FOOTER
+# ==================================================
 
 st.divider()
 
 st.caption(
     "🌱 Smart Agriculture AI | "
-    "Plant Health & Disease Detection"
+    "AI-Powered Plant Health Monitoring"
 )
