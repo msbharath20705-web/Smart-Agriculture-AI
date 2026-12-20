@@ -2,12 +2,12 @@ import streamlit as st
 import tensorflow as tf
 import numpy as np
 import json
+import io
 
 from pathlib import Path
 from PIL import Image
 from datetime import datetime
-
-from supabase import create_client, Client
+from supabase import create_client
 from disease_info import get_disease_info
 
 
@@ -73,24 +73,18 @@ h1, h2, h3, h4 {
 
 @st.cache_resource
 def get_supabase_client():
-
     try:
         url = st.secrets["SUPABASE_URL"]
         key = st.secrets["SUPABASE_ANON_KEY"]
 
-        client = create_client(url, key)
-
-        return client
+        return create_client(url, key)
 
     except Exception as error:
-
         st.error(
             "Supabase connection is not configured. "
             "Please check the Streamlit Secrets settings."
         )
-
         st.caption(str(error))
-
         return None
 
 
@@ -108,7 +102,6 @@ def load_models():
     ]
 
     for file_path in required_files:
-
         if not file_path.exists():
             raise FileNotFoundError(
                 f"Required file not found: {file_path}"
@@ -126,7 +119,6 @@ def load_models():
         class_names = json.load(file)
 
     if isinstance(class_names, dict):
-
         class_names = [
             name for name, index in sorted(
                 class_names.items(),
@@ -157,8 +149,8 @@ def validate_leaf(image, validator_model):
         VALIDATOR_IMAGE_SIZE
     )
 
-    # Validator has an internal Rescaling layer.
-    # Keep pixel values in the 0-255 range.
+    # The validator has an internal Rescaling layer.
+    # Therefore, retain pixel values in the 0-255 range.
 
     image_array = np.array(
         validator_image,
@@ -238,7 +230,6 @@ def predict_disease(image, disease_model, class_names):
 def get_detection_records(supabase):
 
     try:
-
         response = (
             supabase
             .table("disease_detections")
@@ -254,19 +245,15 @@ def get_detection_records(supabase):
             .execute()
         )
 
-        records = response.data or []
-
-        return records, None
+        return response.data or [], None
 
     except Exception as error:
-
         return [], str(error)
 
 
 def get_total_detections(supabase):
 
     try:
-
         response = (
             supabase
             .table("disease_detections")
@@ -339,22 +326,17 @@ def render_online_dashboard(supabase):
     total = get_total_detections(supabase)
 
     if error:
-
         st.error(
             f"Unable to retrieve detection records: {error}"
         )
-
         return
 
     if total is None:
-
         st.metric(
             "Total detections",
             "Unavailable"
         )
-
     else:
-
         st.metric(
             "Total detections",
             total
@@ -367,32 +349,26 @@ def render_online_dashboard(supabase):
         col1, col2, col3 = st.columns(3)
 
         with col1:
-
             st.metric(
                 "Latest crop",
                 latest.get("crop") or "Unknown"
             )
 
         with col2:
-
             st.metric(
                 "Latest disease",
                 latest.get("disease_name") or "Unknown"
             )
 
         with col3:
-
             confidence = latest.get("confidence")
 
             if confidence is not None:
-
                 st.metric(
                     "Latest confidence",
                     f"{float(confidence):.2f}%"
                 )
-
             else:
-
                 st.metric(
                     "Latest confidence",
                     "Unavailable"
@@ -405,21 +381,13 @@ def render_online_dashboard(supabase):
         display_records = []
 
         for record in records:
-
             display_records.append({
-
                 "Crop": record.get("crop"),
-
                 "Disease": record.get("disease_name"),
-
                 "Confidence (%)": record.get("confidence"),
-
                 "Source": record.get("source"),
-
                 "Image": record.get("image_filename"),
-
                 "Detected at": record.get("detected_at")
-
             })
 
         st.dataframe(
@@ -433,7 +401,6 @@ def render_online_dashboard(supabase):
         )
 
     else:
-
         st.info(
             "No detection records have been received yet."
         )
@@ -449,14 +416,11 @@ if page == "Online Dashboard":
     supabase = get_supabase_client()
 
     if supabase is None:
-
         st.warning(
             "Configure Supabase credentials in Streamlit Secrets "
             "to activate the online dashboard."
         )
-
     else:
-
         render_online_dashboard(supabase)
 
     st.divider()
@@ -490,7 +454,8 @@ elif page == "Manual AI Detection":
 
         uploaded_file = st.file_uploader(
             "Choose a plant leaf image",
-            type=["jpg", "jpeg", "png"]
+            type=["jpg", "jpeg", "png"],
+            key="plant_image_uploader"
         )
 
         image = None
@@ -498,9 +463,13 @@ elif page == "Manual AI Detection":
         if uploaded_file is not None:
 
             try:
+                # Read uploaded bytes explicitly.
+                # This makes image decoding more reliable.
+
+                image_bytes = uploaded_file.getvalue()
 
                 image = Image.open(
-                    uploaded_file
+                    io.BytesIO(image_bytes)
                 ).convert("RGB")
 
                 st.image(
@@ -509,11 +478,9 @@ elif page == "Manual AI Detection":
                     width=450
                 )
 
-            except Exception:
-
+            except Exception as error:
                 st.error(
-                    "Unable to read this image. "
-                    "Please upload a valid image."
+                    f"Unable to display image: {error}"
                 )
 
     with col2:
@@ -680,7 +647,6 @@ elif page == "Manual AI Detection":
                                     )
 
                                     for item in items:
-
                                         st.write(f"• {item}")
 
                         else:
@@ -723,5 +689,4 @@ st.divider()
 st.caption(
     "🌱 Smart Agriculture AI | "
     "AI-Powered Plant Health Monitoring"
-
 )
