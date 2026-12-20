@@ -63,7 +63,6 @@ h1, h2, h3, h4 {
     color: #b8c7c0;
     font-size: 17px;
 }
-
 </style>
 """, unsafe_allow_html=True)
 
@@ -159,7 +158,7 @@ def validate_leaf(image, validator_model):
     )
 
     # Validator has an internal Rescaling layer.
-    # Therefore, keep pixel values in the 0-255 range.
+    # Keep pixel values in the 0-255 range.
 
     image_array = np.array(
         validator_image,
@@ -322,10 +321,11 @@ st.divider()
 
 
 # ==================================================
-# 11. ONLINE DASHBOARD
+# 11. AUTOMATIC ONLINE DASHBOARD
 # ==================================================
 
-if page == "Online Dashboard":
+@st.fragment(run_every="5s")
+def render_online_dashboard(supabase):
 
     st.header("📊 Smart Agriculture AI — Online Dashboard")
 
@@ -333,6 +333,118 @@ if page == "Online Dashboard":
         "Live detection records received from your "
         "ESP32-CAM cloud inference system."
     )
+
+    records, error = get_detection_records(supabase)
+
+    total = get_total_detections(supabase)
+
+    if error:
+
+        st.error(
+            f"Unable to retrieve detection records: {error}"
+        )
+
+        return
+
+    if total is None:
+
+        st.metric(
+            "Total detections",
+            "Unavailable"
+        )
+
+    else:
+
+        st.metric(
+            "Total detections",
+            total
+        )
+
+    if records:
+
+        latest = records[0]
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+
+            st.metric(
+                "Latest crop",
+                latest.get("crop") or "Unknown"
+            )
+
+        with col2:
+
+            st.metric(
+                "Latest disease",
+                latest.get("disease_name") or "Unknown"
+            )
+
+        with col3:
+
+            confidence = latest.get("confidence")
+
+            if confidence is not None:
+
+                st.metric(
+                    "Latest confidence",
+                    f"{float(confidence):.2f}%"
+                )
+
+            else:
+
+                st.metric(
+                    "Latest confidence",
+                    "Unavailable"
+                )
+
+        st.divider()
+
+        st.subheader("🧪 Latest Disease Detections")
+
+        display_records = []
+
+        for record in records:
+
+            display_records.append({
+
+                "Crop": record.get("crop"),
+
+                "Disease": record.get("disease_name"),
+
+                "Confidence (%)": record.get("confidence"),
+
+                "Source": record.get("source"),
+
+                "Image": record.get("image_filename"),
+
+                "Detected at": record.get("detected_at")
+
+            })
+
+        st.dataframe(
+            display_records,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.caption(
+            "Showing the latest 100 detection records."
+        )
+
+    else:
+
+        st.info(
+            "No detection records have been received yet."
+        )
+
+    st.caption(
+        "Last dashboard update: "
+        + datetime.now().strftime("%H:%M:%S")
+    )
+
+
+if page == "Online Dashboard":
 
     supabase = get_supabase_client()
 
@@ -345,93 +457,7 @@ if page == "Online Dashboard":
 
     else:
 
-        if st.button("🔄 Refresh Dashboard"):
-
-            st.cache_resource.clear()
-            st.rerun()
-
-        records, error = get_detection_records(supabase)
-
-        total = get_total_detections(supabase)
-
-        if error:
-
-            st.error(
-                f"Unable to retrieve detection records: {error}"
-            )
-
-        else:
-
-            if total is None:
-                st.metric("Total detections", "Unavailable")
-            else:
-                st.metric("Total detections", total)
-
-            if records:
-
-                latest = records[0]
-
-                col1, col2, col3 = st.columns(3)
-
-                with col1:
-                    st.metric(
-                        "Latest crop",
-                        latest.get("crop") or "Unknown"
-                    )
-
-                with col2:
-                    st.metric(
-                        "Latest disease",
-                        latest.get("disease_name") or "Unknown"
-                    )
-
-                with col3:
-
-                    confidence = latest.get("confidence")
-
-                    if confidence is not None:
-                        st.metric(
-                            "Latest confidence",
-                            f"{float(confidence):.2f}%"
-                        )
-                    else:
-                        st.metric(
-                            "Latest confidence",
-                            "Unavailable"
-                        )
-
-                st.divider()
-
-                st.subheader("🧪 Latest Disease Detections")
-
-                display_records = []
-
-                for record in records:
-
-                    display_records.append({
-                        "Crop": record.get("crop"),
-                        "Disease": record.get("disease_name"),
-                        "Confidence (%)": record.get("confidence"),
-                        "Source": record.get("source"),
-                        "Image": record.get("image_filename"),
-                        "Detected at": record.get("detected_at")
-                    })
-
-                st.dataframe(
-                    display_records,
-                    use_container_width=True,
-                    hide_index=True
-                )
-
-                st.caption(
-                    "Showing the latest 100 detection records."
-                )
-
-            else:
-
-                st.info(
-                    "No detection records have been received yet."
-                )
+        render_online_dashboard(supabase)
 
     st.divider()
 
@@ -654,6 +680,7 @@ elif page == "Manual AI Detection":
                                     )
 
                                     for item in items:
+
                                         st.write(f"• {item}")
 
                         else:
