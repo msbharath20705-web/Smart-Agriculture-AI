@@ -723,4 +723,5 @@ st.divider()
 st.caption(
     "🌱 Smart Agriculture AI | "
     "AI-Powered Plant Health Monitoring"
+
 )
