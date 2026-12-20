@@ -5,7 +5,7 @@ import json
 import io
 
 from pathlib import Path
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 from datetime import datetime
 from supabase import create_client
 from disease_info import get_disease_info
@@ -115,7 +115,7 @@ def load_models():
         str(VALIDATOR_MODEL_PATH)
     )
 
-    with open(CLASS_NAMES_PATH, "r") as file:
+    with open(CLASS_NAMES_PATH, "r", encoding="utf-8") as file:
         class_names = json.load(file)
 
     if isinstance(class_names, dict):
@@ -463,25 +463,53 @@ elif page == "Manual AI Detection":
         if uploaded_file is not None:
 
             try:
-                # Read uploaded bytes explicitly.
-                # This makes image decoding more reliable.
-
+                # Read the complete uploaded file into memory.
                 image_bytes = uploaded_file.getvalue()
 
-                image = Image.open(
-                    io.BytesIO(image_bytes)
-                ).convert("RGB")
+                if not image_bytes:
+                    st.error(
+                        "The selected image file is empty."
+                    )
 
-                st.image(
-                    image,
-                    caption="Uploaded Plant Image",
-                    width=450
+                else:
+                    # Fully decode the image before displaying it.
+                    # Copy it so it remains usable after the file closes.
+
+                    with Image.open(
+                        io.BytesIO(image_bytes)
+                    ) as source_image:
+
+                        source_image.load()
+
+                        image = source_image.convert(
+                            "RGB"
+                        ).copy()
+
+                    st.image(
+                        image,
+                        caption="Uploaded Plant Image",
+                        use_container_width=True
+                    )
+
+            except (
+                UnidentifiedImageError,
+                OSError,
+                ValueError
+            ) as error:
+
+                st.error(
+                    f"Unable to display this image: {error}"
                 )
+
+                image = None
 
             except Exception as error:
+
                 st.error(
-                    f"Unable to display image: {error}"
+                    f"Unexpected image preview error: {error}"
                 )
+
+                image = None
 
     with col2:
 
