@@ -9,9 +9,9 @@ import tensorflow as tf
 from supabase import create_client
 
 
-# --------------------------------------------------
+# ==================================================
 # CONFIGURATION
-# --------------------------------------------------
+# ==================================================
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -21,50 +21,67 @@ CLASS_NAMES_PATH = BASE_DIR / "models" / "class_names.json"
 
 BUCKET = "leaf-images"
 ROOT_FOLDER = "esp32"
+
+# Strict threshold: accept only images with a low
+# predicted probability of being a non-leaf.
 VALIDATOR_THRESHOLD = 0.10
 
 
-# --------------------------------------------------
+# ==================================================
 # CONNECT TO SUPABASE
-# --------------------------------------------------
+# ==================================================
 
 def connect_supabase():
     url = os.environ["SUPABASE_URL"]
     key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+
     return create_client(url, key)
 
 
-# --------------------------------------------------
+# ==================================================
 # LOAD AI MODELS
-# --------------------------------------------------
+# ==================================================
 
 def load_ai_models():
 
     for path in [MODEL_PATH, VALIDATOR_PATH, CLASS_NAMES_PATH]:
         if not path.exists():
-            raise FileNotFoundError(f"Missing required file: {path}")
+            raise FileNotFoundError(
+                f"Missing required file: {path}"
+            )
 
-    disease_model = tf.keras.models.load_model(str(MODEL_PATH))
-    validator_model = tf.keras.models.load_model(str(VALIDATOR_PATH))
+    disease_model = tf.keras.models.load_model(
+        str(MODEL_PATH)
+    )
+
+    validator_model = tf.keras.models.load_model(
+        str(VALIDATOR_PATH)
+    )
 
     with open(CLASS_NAMES_PATH, "r", encoding="utf-8") as file:
         class_names = json.load(file)
 
     if isinstance(class_names, dict):
         class_names = [
-            class_names[str(i)] if str(i) in class_names else class_names[i]
+            class_names[str(i)] if str(i) in class_names
+            else class_names[i]
             for i in range(len(class_names))
         ]
 
     if len(class_names) != disease_model.output_shape[-1]:
-        raise ValueError("Class names do not match disease model outputs.")
+        raise ValueError(
+            "Class names do not match disease model outputs."
+        )
+
+    print("AI models loaded successfully.")
+    print("Disease classes:", class_names)
 
     return disease_model, validator_model, class_names
 
 
-# --------------------------------------------------
+# ==================================================
 # VALIDATE LEAF IMAGE
-# --------------------------------------------------
+# ==================================================
 
 def validate_leaf(image, validator_model):
 
@@ -73,28 +90,35 @@ def validate_leaf(image, validator_model):
         dtype=np.float32
     )
 
-    # Validator has an internal Rescaling layer.
-    # Therefore, pass raw 0–255 pixel values.
-    image_array = np.expand_dims(image_array, axis=0)
+    # The validator has an internal Rescaling layer.
+    # Pass raw 0–255 pixel values.
+    image_array = np.expand_dims(
+        image_array,
+        axis=0
+    )
 
     non_leaf_probability = float(
-        validator_model.predict(image_array, verbose=0)[0][0]
+        validator_model.predict(
+            image_array,
+            verbose=0
+        )[0][0]
     )
 
     is_leaf = non_leaf_probability < VALIDATOR_THRESHOLD
 
-print(
-    f"Leaf validation: non-leaf probability = "
-    f"{non_leaf_probability * 100:.2f}% | "
-    f"Accepted = {is_leaf}"
-)
+    print(
+        f"Leaf validation: "
+        f"non-leaf probability = "
+        f"{non_leaf_probability * 100:.2f}% | "
+        f"Accepted = {is_leaf}"
+    )
 
-return is_leaf
+    return is_leaf
 
 
-# --------------------------------------------------
+# ==================================================
 # PREDICT DISEASE
-# --------------------------------------------------
+# ==================================================
 
 def predict_disease(image, disease_model, class_names):
 
@@ -103,13 +127,20 @@ def predict_disease(image, disease_model, class_names):
         dtype=np.float32
     ) / 255.0
 
-    image_array = np.expand_dims(image_array, axis=0)
+    image_array = np.expand_dims(
+        image_array,
+        axis=0
+    )
 
-    predictions = disease_model.predict(image_array, verbose=0)[0]
+    predictions = disease_model.predict(
+        image_array,
+        verbose=0
+    )[0]
 
     index = int(np.argmax(predictions))
 
     disease_name = str(class_names[index])
+
     confidence = float(predictions[index]) * 100
 
     crop = disease_name.replace("_", " ").split()[0]
@@ -117,9 +148,9 @@ def predict_disease(image, disease_model, class_names):
     return crop, disease_name, confidence
 
 
-# --------------------------------------------------
+# ==================================================
 # FIND IMAGE FILES IN SUPABASE STORAGE
-# --------------------------------------------------
+# ==================================================
 
 def list_images(supabase, folder):
 
@@ -136,19 +167,23 @@ def list_images(supabase, folder):
 
         path = f"{folder}/{name}"
 
-        # Storage folders have no file ID.
+        # Folder entries generally have no file ID.
         if item.get("id") is None:
-            images.extend(list_images(supabase, path))
+            images.extend(
+                list_images(supabase, path)
+            )
 
-        elif name.lower().endswith((".jpg", ".jpeg", ".png")):
+        elif name.lower().endswith(
+            (".jpg", ".jpeg", ".png")
+        ):
             images.append(path)
 
     return images
 
 
-# --------------------------------------------------
+# ==================================================
 # CHECK WHETHER IMAGE WAS ALREADY PROCESSED
-# --------------------------------------------------
+# ==================================================
 
 def already_processed(supabase, image_path):
 
@@ -163,9 +198,9 @@ def already_processed(supabase, image_path):
     return bool(result.data)
 
 
-# --------------------------------------------------
+# ==================================================
 # PROCESS ONE IMAGE
-# --------------------------------------------------
+# ==================================================
 
 def process_image(
     supabase,
@@ -184,10 +219,15 @@ def process_image(
         .download(image_path)
     )
 
-    image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    image = Image.open(
+        io.BytesIO(image_bytes)
+    ).convert("RGB")
 
+    print(f"\nChecking image: {image_path}")
+
+    # Reject non-leaf images before disease prediction.
     if not validate_leaf(image, validator_model):
-        print(f"Skipped non-leaf image: {image_path}")
+        print(f"Rejected non-leaf image: {image_path}")
         return
 
     crop, disease_name, confidence = predict_disease(
@@ -204,17 +244,20 @@ def process_image(
         "source": "ESP32-CAM"
     }
 
-    supabase.table("disease_detections").insert(record).execute()
+    supabase.table(
+        "disease_detections"
+    ).insert(record).execute()
 
     print(
         f"Saved: {image_path} | "
-        f"{disease_name} | {confidence:.2f}%"
+        f"{disease_name} | "
+        f"{confidence:.2f}%"
     )
 
 
-# --------------------------------------------------
+# ==================================================
 # MAIN
-# --------------------------------------------------
+# ==================================================
 
 def main():
 
@@ -224,7 +267,10 @@ def main():
 
     disease_model, validator_model, class_names = load_ai_models()
 
-    image_paths = list_images(supabase, ROOT_FOLDER)
+    image_paths = list_images(
+        supabase,
+        ROOT_FOLDER
+    )
 
     print(f"Found {len(image_paths)} images.")
 
@@ -240,9 +286,11 @@ def main():
             )
 
         except Exception as error:
-            print(f"Failed to process {image_path}: {error}")
+            print(
+                f"Failed to process {image_path}: {error}"
+            )
 
-    print("Cloud inference process completed.")
+    print("\nCloud inference process completed.")
 
 
 if __name__ == "__main__":
