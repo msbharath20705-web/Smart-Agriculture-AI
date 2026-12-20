@@ -21,7 +21,7 @@ CLASS_NAMES_PATH = BASE_DIR / "models" / "class_names.json"
 
 BUCKET = "leaf-images"
 ROOT_FOLDER = "esp32"
-VALIDATOR_THRESHOLD = 0.5
+VALIDATOR_THRESHOLD = 0.10
 
 
 # --------------------------------------------------
@@ -81,7 +81,15 @@ def validate_leaf(image, validator_model):
         validator_model.predict(image_array, verbose=0)[0][0]
     )
 
-    return non_leaf_probability < VALIDATOR_THRESHOLD
+    is_leaf = non_leaf_probability < VALIDATOR_THRESHOLD
+
+print(
+    f"Leaf validation: non-leaf probability = "
+    f"{non_leaf_probability * 100:.2f}% | "
+    f"Accepted = {is_leaf}"
+)
+
+return is_leaf
 
 
 # --------------------------------------------------
