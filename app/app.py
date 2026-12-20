@@ -150,7 +150,7 @@ def validate_leaf(image, validator_model):
     )
 
     # The validator has an internal Rescaling layer.
-    # Therefore, retain pixel values in the 0-255 range.
+    # Keep pixel values in the 0-255 range.
 
     image_array = np.array(
         validator_image,
@@ -392,7 +392,7 @@ def render_online_dashboard(supabase):
 
         st.dataframe(
             display_records,
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -463,7 +463,6 @@ elif page == "Manual AI Detection":
         if uploaded_file is not None:
 
             try:
-                # Read the complete uploaded file into memory.
                 image_bytes = uploaded_file.getvalue()
 
                 if not image_bytes:
@@ -472,8 +471,6 @@ elif page == "Manual AI Detection":
                     )
 
                 else:
-                    # Fully decode the image before displaying it.
-                    # Copy it so it remains usable after the file closes.
 
                     with Image.open(
                         io.BytesIO(image_bytes)
@@ -488,7 +485,7 @@ elif page == "Manual AI Detection":
                     st.image(
                         image,
                         caption="Uploaded Plant Image",
-                        use_container_width=True
+                        width="stretch"
                     )
 
             except (
@@ -520,7 +517,7 @@ elif page == "Manual AI Detection":
             if st.button(
                 "Detect Plant Condition",
                 type="primary",
-                use_container_width=True
+                width="stretch"
             ):
 
                 try:
