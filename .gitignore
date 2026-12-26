@@ -23,3 +23,10 @@ backup_original_model/
 
 # Temporary files
 .ipynb_checkpoints/
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Supabase local configuration
+supabase/

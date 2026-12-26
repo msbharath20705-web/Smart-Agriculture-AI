@@ -149,7 +149,7 @@ def validate_leaf(image, validator_model):
         VALIDATOR_IMAGE_SIZE
     )
 
-    # The validator has an internal Rescaling layer.
+    # Validator has an internal Rescaling layer.
     # Keep pixel values in the 0-255 range.
 
     image_array = np.array(
@@ -478,14 +478,41 @@ elif page == "Manual AI Detection":
 
                         source_image.load()
 
+                        image_format = source_image.format
+                        image_dimensions = source_image.size
+
                         image = source_image.convert(
                             "RGB"
                         ).copy()
 
+                    # Image upload diagnostics
+                    st.write("### Image Upload Diagnostics")
+
+                    st.write(
+                        "**File name:**",
+                        uploaded_file.name
+                    )
+
+                    st.write(
+                        "**File size:**",
+                        f"{len(image_bytes):,} bytes"
+                    )
+
+                    st.write(
+                        "**Image dimensions:**",
+                        image_dimensions
+                    )
+
+                    st.write(
+                        "**Image format:**",
+                        image_format
+                    )
+
+                    # Display original uploaded image bytes
                     st.image(
-                        image,
+                        image_bytes,
                         caption="Uploaded Plant Image",
-                        width="stretch"
+                        use_container_width=True
                     )
 
             except (
@@ -517,7 +544,7 @@ elif page == "Manual AI Detection":
             if st.button(
                 "Detect Plant Condition",
                 type="primary",
-                width="stretch"
+                use_container_width=True
             ):
 
                 try:
