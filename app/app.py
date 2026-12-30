@@ -3,6 +3,7 @@ import tensorflow as tf
 import numpy as np
 import json
 import io
+import base64
 
 from pathlib import Path
 from PIL import Image, UnidentifiedImageError
@@ -508,9 +509,38 @@ elif page == "Manual AI Detection":
                         image_format
                     )
 
-                    # Display original uploaded image bytes
+                    # ==================================
+                    # CORRECTED IMAGE PREVIEW
+                    # ==================================
+
                     st.write("Image preview test:")
-                    st.image(image, caption="Uploaded Plant Image")
+
+                    image_base64 = base64.b64encode(
+                        image_bytes
+                    ).decode("utf-8")
+
+                    if image_format == "PNG":
+                        mime_type = "image/png"
+                    else:
+                        mime_type = "image/jpeg"
+
+                    st.markdown(
+                        f"""
+                        <div style="text-align:center;">
+                            <img
+                                src="data:{mime_type};base64,{image_base64}"
+                                alt="Uploaded Plant Image"
+                                style="
+                                    max-width:100%;
+                                    height:auto;
+                                    border-radius:10px;
+                                "
+                            />
+                            <p>Uploaded Plant Image</p>
+                        </div>
+                        """,
+                        unsafe_allow_html=True
+                    )
 
             except (
                 UnidentifiedImageError,
@@ -541,7 +571,7 @@ elif page == "Manual AI Detection":
             if st.button(
                 "Detect Plant Condition",
                 type="primary",
-                use_container_width=True
+                width="stretch"
             ):
 
                 try:
