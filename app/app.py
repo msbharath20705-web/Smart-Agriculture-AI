@@ -509,11 +509,8 @@ elif page == "Manual AI Detection":
                     )
 
                     # Display original uploaded image bytes
-                    st.image(
-                        image,
-                        caption="Uploaded Plant Image",
-                        width="stretch"
-                    )
+                    st.write("Image preview test:")
+                    st.image(image, caption="Uploaded Plant Image")
 
             except (
                 UnidentifiedImageError,
