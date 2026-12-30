@@ -428,7 +428,7 @@ if page == "Online Dashboard":
     st.subheader("About Cloud Monitoring")
 
     st.write(
-        "The ESP32-CAM uploads images to Supabase Storage. "
+        "The ESP32-CAM uploads images to cloud Storage. "
         "The GitHub Actions cloud inference workflow processes "
         "those images and stores disease detection results "
         "in the Supabase disease_detections table."
@@ -510,9 +510,9 @@ elif page == "Manual AI Detection":
 
                     # Display original uploaded image bytes
                     st.image(
-                        image_bytes,
+                        image,
                         caption="Uploaded Plant Image",
-                        use_container_width=True
+                        width="stretch"
                     )
 
             except (
