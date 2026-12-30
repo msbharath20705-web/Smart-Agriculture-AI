@@ -30,3 +30,6 @@ backup_original_model/
 
 # Supabase local configuration
 supabase/
+# Streamlit secrets
+.streamlit/secrets.toml
+app/.streamlit/secrets.toml

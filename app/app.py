@@ -83,7 +83,7 @@ def get_supabase_client():
     except Exception as error:
         st.error(
             "Supabase connection is not configured. "
-            "Please check the Streamlit Secrets settings."
+            "Please check Streamlit Secrets."
         )
         st.caption(str(error))
         return None
@@ -146,22 +146,14 @@ def load_models():
 
 def validate_leaf(image, validator_model):
 
-    validator_image = image.resize(
-        VALIDATOR_IMAGE_SIZE
-    )
-
-    # Validator has an internal Rescaling layer.
-    # Keep pixel values in the 0-255 range.
+    validator_image = image.resize(VALIDATOR_IMAGE_SIZE)
 
     image_array = np.array(
         validator_image,
         dtype=np.float32
     )
 
-    image_array = np.expand_dims(
-        image_array,
-        axis=0
-    )
+    image_array = np.expand_dims(image_array, axis=0)
 
     prediction = validator_model.predict(
         image_array,
@@ -172,9 +164,7 @@ def validate_leaf(image, validator_model):
         np.asarray(prediction).flatten()[0]
     )
 
-    is_leaf = (
-        non_leaf_probability < NON_LEAF_THRESHOLD
-    )
+    is_leaf = non_leaf_probability < NON_LEAF_THRESHOLD
 
     return is_leaf, non_leaf_probability
 
@@ -185,36 +175,27 @@ def validate_leaf(image, validator_model):
 
 def predict_disease(image, disease_model, class_names):
 
-    disease_image = image.resize(
-        DISEASE_IMAGE_SIZE
-    )
+    disease_image = image.resize(DISEASE_IMAGE_SIZE)
 
     image_array = np.array(
         disease_image,
         dtype=np.float32
     ) / 255.0
 
-    image_array = np.expand_dims(
-        image_array,
-        axis=0
-    )
+    image_array = np.expand_dims(image_array, axis=0)
 
     predictions = disease_model.predict(
         image_array,
         verbose=0
     )[0]
 
-    top_indices = np.argsort(
-        predictions
-    )[::-1][:3]
+    top_indices = np.argsort(predictions)[::-1][:3]
 
     predicted_index = int(top_indices[0])
 
     predicted_class = class_names[predicted_index]
 
-    confidence = float(
-        predictions[predicted_index]
-    ) * 100
+    confidence = float(predictions[predicted_index]) * 100
 
     return (
         predicted_class,
@@ -225,7 +206,7 @@ def predict_disease(image, disease_model, class_names):
 
 
 # ==================================================
-# 8. SUPABASE DETECTION RECORDS
+# 8. SUPABASE - DISEASE DETECTION RECORDS
 # ==================================================
 
 def get_detection_records(supabase):
@@ -238,10 +219,7 @@ def get_detection_records(supabase):
                 "id,crop,disease_name,confidence,"
                 "image_filename,source,detected_at"
             )
-            .order(
-                "detected_at",
-                desc=True
-            )
+            .order("detected_at", desc=True)
             .limit(100)
             .execute()
         )
@@ -269,7 +247,32 @@ def get_total_detections(supabase):
 
 
 # ==================================================
-# 9. HEADER
+# 9. SUPABASE - IOT SENSOR RECORDS
+# ==================================================
+
+def get_sensor_records(supabase):
+
+    try:
+        response = (
+            supabase
+            .table("sensor_readings")
+            .select(
+                "id,created_at,soil_raw,soil_moisture,"
+                "temperature,humidity,pump_on,operating_mode"
+            )
+            .order("created_at", desc=True)
+            .limit(100)
+            .execute()
+        )
+
+        return response.data or [], None
+
+    except Exception as error:
+        return [], str(error)
+
+
+# ==================================================
+# 10. HEADER
 # ==================================================
 
 st.markdown(
@@ -286,14 +289,14 @@ st.markdown(
 
 st.write(
     "Monitor plant health using AI-powered disease detection "
-    "and ESP32-CAM cloud monitoring."
+    "and ESP32-based IoT monitoring."
 )
 
 st.divider()
 
 
 # ==================================================
-# 10. NAVIGATION
+# 11. NAVIGATION
 # ==================================================
 
 page = st.radio(
@@ -309,102 +312,221 @@ st.divider()
 
 
 # ==================================================
-# 11. AUTOMATIC ONLINE DASHBOARD
+# 12. LIVE ONLINE DASHBOARD
 # ==================================================
 
 @st.fragment(run_every="5s")
 def render_online_dashboard(supabase):
 
-    st.header("📊 Smart Agriculture AI — Online Dashboard")
+    st.header("📊 Smart Agriculture — Online Dashboard")
 
-    st.write(
-        "Live detection records received from your "
-        "ESP32-CAM cloud inference system."
+    st.caption(
+        "Live monitoring from your ESP32 and AI cloud inference system."
     )
+
+    # ----------------------------------------------
+    # IOT MONITORING
+    # ----------------------------------------------
+
+    st.subheader("🌡️ IoT Sensor Monitoring")
+
+    sensor_records, sensor_error = get_sensor_records(supabase)
+
+    if sensor_error:
+
+        st.error(
+            f"Unable to retrieve IoT sensor data: {sensor_error}"
+        )
+
+    elif not sensor_records:
+
+        st.info(
+            "No IoT sensor readings received yet. "
+            "Check your ESP32 and Supabase connection."
+        )
+
+    else:
+
+        latest_sensor = sensor_records[0]
+
+        temperature = latest_sensor.get("temperature")
+        humidity = latest_sensor.get("humidity")
+        soil_moisture = latest_sensor.get("soil_moisture")
+        soil_raw = latest_sensor.get("soil_raw")
+        pump_on = latest_sensor.get("pump_on")
+        operating_mode = latest_sensor.get("operating_mode")
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            st.metric(
+                "🌡️ Temperature",
+                f"{float(temperature):.1f} °C"
+                if temperature is not None
+                else "Unavailable"
+            )
+
+        with col2:
+            st.metric(
+                "💧 Humidity",
+                f"{float(humidity):.1f}%"
+                if humidity is not None
+                else "Unavailable"
+            )
+
+        with col3:
+            st.metric(
+                "🌱 Soil Moisture",
+                f"{soil_moisture}%"
+                if soil_moisture is not None
+                else "Unavailable"
+            )
+
+        col4, col5, col6 = st.columns(3)
+
+        with col4:
+            if pump_on is True:
+                st.metric("🚿 Water Pump", "ON")
+            elif pump_on is False:
+                st.metric("🚿 Water Pump", "OFF")
+            else:
+                st.metric("🚿 Water Pump", "Unknown")
+
+        with col5:
+            st.metric(
+                "⚙️ Operating Mode",
+                operating_mode or "Unknown"
+            )
+
+        with col6:
+            st.metric(
+                "📡 Soil Raw Value",
+                soil_raw if soil_raw is not None else "Unavailable"
+            )
+
+        st.caption(
+            "Latest sensor reading: "
+            + str(latest_sensor.get("created_at", "Unavailable"))
+        )
+
+        st.divider()
+
+        st.subheader("📈 Sensor Reading History")
+
+        sensor_display = []
+
+        for record in sensor_records:
+
+            sensor_display.append({
+                "Time": record.get("created_at"),
+                "Soil Raw": record.get("soil_raw"),
+                "Soil Moisture (%)": record.get("soil_moisture"),
+                "Temperature (°C)": record.get("temperature"),
+                "Humidity (%)": record.get("humidity"),
+                "Pump": (
+                    "ON" if record.get("pump_on") is True
+                    else "OFF" if record.get("pump_on") is False
+                    else "Unknown"
+                ),
+                "Mode": record.get("operating_mode")
+            })
+
+        st.dataframe(
+            sensor_display,
+            width="stretch",
+            hide_index=True
+        )
+
+        st.caption(
+            "Showing the latest 100 IoT sensor readings. "
+            "Dashboard refreshes every 5 seconds."
+        )
+
+    # ----------------------------------------------
+    # AI DISEASE MONITORING
+    # ----------------------------------------------
+
+    st.divider()
+
+    st.subheader("🍃 AI Plant Disease Monitoring")
 
     records, error = get_detection_records(supabase)
 
     total = get_total_detections(supabase)
 
     if error:
+
         st.error(
-            f"Unable to retrieve detection records: {error}"
+            f"Unable to retrieve disease detection records: {error}"
         )
-        return
 
-    if total is None:
-        st.metric(
-            "Total detections",
-            "Unavailable"
-        )
     else:
-        st.metric(
-            "Total detections",
-            total
-        )
 
-    if records:
+        if total is None:
+            st.metric("Total Disease Detections", "Unavailable")
+        else:
+            st.metric("Total Disease Detections", total)
 
-        latest = records[0]
+        if records:
 
-        col1, col2, col3 = st.columns(3)
+            latest = records[0]
 
-        with col1:
-            st.metric(
-                "Latest crop",
-                latest.get("crop") or "Unknown"
-            )
+            col1, col2, col3 = st.columns(3)
 
-        with col2:
-            st.metric(
-                "Latest disease",
-                latest.get("disease_name") or "Unknown"
-            )
-
-        with col3:
-            confidence = latest.get("confidence")
-
-            if confidence is not None:
+            with col1:
                 st.metric(
-                    "Latest confidence",
+                    "Latest Crop",
+                    latest.get("crop") or "Unknown"
+                )
+
+            with col2:
+                st.metric(
+                    "Latest Disease",
+                    latest.get("disease_name") or "Unknown"
+                )
+
+            with col3:
+                confidence = latest.get("confidence")
+
+                st.metric(
+                    "Latest Confidence",
                     f"{float(confidence):.2f}%"
-                )
-            else:
-                st.metric(
-                    "Latest confidence",
-                    "Unavailable"
+                    if confidence is not None
+                    else "Unavailable"
                 )
 
-        st.divider()
+            st.divider()
 
-        st.subheader("🧪 Latest Disease Detections")
+            st.subheader("🧪 Latest Disease Detections")
 
-        display_records = []
+            display_records = []
 
-        for record in records:
-            display_records.append({
-                "Crop": record.get("crop"),
-                "Disease": record.get("disease_name"),
-                "Confidence (%)": record.get("confidence"),
-                "Source": record.get("source"),
-                "Image": record.get("image_filename"),
-                "Detected at": record.get("detected_at")
-            })
+            for record in records:
 
-        st.dataframe(
-            display_records,
-            width="stretch",
-            hide_index=True
-        )
+                display_records.append({
+                    "Crop": record.get("crop"),
+                    "Disease": record.get("disease_name"),
+                    "Confidence (%)": record.get("confidence"),
+                    "Source": record.get("source"),
+                    "Image": record.get("image_filename"),
+                    "Detected at": record.get("detected_at")
+                })
 
-        st.caption(
-            "Showing the latest 100 detection records."
-        )
+            st.dataframe(
+                display_records,
+                width="stretch",
+                hide_index=True
+            )
 
-    else:
-        st.info(
-            "No detection records have been received yet."
-        )
+            st.caption(
+                "Showing the latest 100 disease detection records."
+            )
+
+        else:
+
+            st.info(
+                "No disease detection records have been received yet."
+            )
 
     st.caption(
         "Last dashboard update: "
@@ -412,21 +534,34 @@ def render_online_dashboard(supabase):
     )
 
 
+# ==================================================
+# 13. ONLINE DASHBOARD PAGE
+# ==================================================
+
 if page == "Online Dashboard":
 
     supabase = get_supabase_client()
 
     if supabase is None:
+
         st.warning(
             "Configure Supabase credentials in Streamlit Secrets "
             "to activate the online dashboard."
         )
+
     else:
+
         render_online_dashboard(supabase)
 
     st.divider()
 
     st.subheader("About Cloud Monitoring")
+
+    st.write(
+        "The ESP32 uploads sensor readings to the Supabase "
+        "sensor_readings table. The dashboard retrieves these "
+        "readings and displays live environmental conditions."
+    )
 
     st.write(
         "The ESP32-CAM uploads images to cloud Storage. "
@@ -437,7 +572,7 @@ if page == "Online Dashboard":
 
 
 # ==================================================
-# 12. MANUAL AI DETECTION
+# 14. MANUAL AI DETECTION
 # ==================================================
 
 elif page == "Manual AI Detection":
@@ -464,12 +599,12 @@ elif page == "Manual AI Detection":
         if uploaded_file is not None:
 
             try:
+
                 image_bytes = uploaded_file.getvalue()
 
                 if not image_bytes:
-                    st.error(
-                        "The selected image file is empty."
-                    )
+
+                    st.error("The selected image file is empty.")
 
                 else:
 
@@ -482,11 +617,8 @@ elif page == "Manual AI Detection":
                         image_format = source_image.format
                         image_dimensions = source_image.size
 
-                        image = source_image.convert(
-                            "RGB"
-                        ).copy()
+                        image = source_image.convert("RGB").copy()
 
-                    # Image upload diagnostics
                     st.write("### Image Upload Diagnostics")
 
                     st.write(
@@ -508,10 +640,6 @@ elif page == "Manual AI Detection":
                         "**Image format:**",
                         image_format
                     )
-
-                    # ==================================
-                    # CORRECTED IMAGE PREVIEW
-                    # ==================================
 
                     st.write("Image preview test:")
 
@@ -620,9 +748,7 @@ elif page == "Manual AI Detection":
                             "Leaf image validation successful!"
                         )
 
-                        with st.spinner(
-                            "Analysing plant leaf..."
-                        ):
+                        with st.spinner("Analysing plant leaf..."):
 
                             (
                                 predicted_class,
@@ -685,9 +811,7 @@ elif page == "Manual AI Detection":
 
                         st.divider()
 
-                        st.subheader(
-                            "Plant Health Information"
-                        )
+                        st.subheader("Plant Health Information")
 
                         disease_info = get_disease_info(
                             predicted_class
@@ -760,7 +884,7 @@ elif page == "Manual AI Detection":
 
 
 # ==================================================
-# 13. FOOTER
+# 15. FOOTER
 # ==================================================
 
 st.divider()
