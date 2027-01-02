@@ -33,7 +33,7 @@ NON_LEAF_THRESHOLD = 0.5
 # ==================================================
 
 st.set_page_config(
-    page_title="Smart Agriculture AI",
+    page_title="Farmova AI",
     page_icon="🌱",
     layout="wide"
 )
@@ -276,7 +276,7 @@ def get_sensor_records(supabase):
 # ==================================================
 
 st.markdown(
-    '<div class="main-title">🌱 Smart Agriculture AI</div>',
+    '<div class="main-title">🌱 Farmova AI</div>',
     unsafe_allow_html=True
 )
 
@@ -890,6 +890,6 @@ elif page == "Manual AI Detection":
 st.divider()
 
 st.caption(
-    "🌱 Smart Agriculture AI | "
+    "🌱 Farmova AI | "
     "AI-Powered Plant Health Monitoring"
 )
